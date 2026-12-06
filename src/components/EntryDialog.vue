@@ -1,16 +1,33 @@
 <script setup lang="ts">
+/**
+ * Dialog for logging, editing or clearing one day's entry of a metric.
+ *
+ * Open it by setting `day`; it emits `close` when dismissed and `saved` after
+ * the entry was saved or cleared (the parent should then reload its data).
+ */
 import { ref, watch } from 'vue'
 import { api, type Entry, type Metric } from '@/api'
 import { formatDay } from '@/utils/dates'
 
-const props = defineProps<{ metric: Metric; day: string | null; entry?: Entry }>()
-const emit = defineEmits<{ close: []; saved: [] }>()
+const props = defineProps<{
+  metric: Metric
+  /** The day being edited (`YYYY-MM-DD`). The dialog is open while this is set. */
+  day: string | null
+  /** The day's existing entry, if any. */
+  entry?: Entry
+}>()
 
-const value = ref<number>(1)
+const emit = defineEmits<{
+  close: []
+  saved: []
+}>()
+
+const value = ref(1)
 const note = ref('')
 const saving = ref(false)
 const error = ref('')
 
+// Reset the form from the entry each time the dialog opens on a day.
 watch(
   () => [props.day, props.entry],
   () => {
@@ -21,13 +38,11 @@ watch(
   { immediate: true },
 )
 
-const readOnly = () => props.metric.source !== 'manual'
-
-async function save() {
-  if (!props.day) return
+/** Run an API call, showing its error in the dialog if it fails. */
+async function submit(action: () => Promise<unknown>): Promise<void> {
   saving.value = true
   try {
-    await api.setEntry(props.metric.id, props.day, Number(value.value), note.value)
+    await action()
     emit('saved')
   } catch (e) {
     error.value = (e as Error).message
@@ -36,24 +51,30 @@ async function save() {
   }
 }
 
-async function remove() {
-  if (!props.day) return
-  await api.deleteEntry(props.metric.id, props.day)
-  emit('saved')
+function save(): void {
+  const day = props.day
+  if (!day) return
+  // An emptied number field gives '' at runtime despite the `number` type.
+  if (!Number.isFinite(value.value)) {
+    error.value = 'Enter a number.'
+    return
+  }
+  void submit(() => api.setEntry(props.metric.id, day, value.value, note.value))
+}
+
+function clear(): void {
+  const day = props.day
+  if (day) void submit(() => api.deleteEntry(props.metric.id, day))
 }
 </script>
 
 <template>
-  <v-dialog :model-value="!!day" max-width="420" @update:model-value="emit('close')">
+  <v-dialog :model-value="day !== null" max-width="420" @update:model-value="emit('close')">
     <v-card v-if="day" :title="metric.name" :subtitle="formatDay(day)">
       <v-card-text>
-        <v-alert v-if="readOnly()" type="info" variant="tonal" density="compact" class="mb-3">
-          This metric is synced from your activities and can't be edited here.
-        </v-alert>
         <v-switch
           v-if="metric.kind === 'boolean'"
           :model-value="value > 0"
-          :disabled="readOnly()"
           label="Done"
           color="primary"
           @update:model-value="value = $event ? 1 : 0"
@@ -62,30 +83,22 @@ async function remove() {
           v-else
           v-model.number="value"
           type="number"
-          :label="metric.kind === 'duration' ? 'Minutes' : 'Value'"
+          label="Value"
           :suffix="metric.unit"
-          :hint="metric.goal != null ? `Goal: ${metric.goal} ${metric.unit}` : ''"
+          :hint="metric.goal === null ? '' : `Goal: ${metric.goal} ${metric.unit}`"
           persistent-hint
-          :disabled="readOnly()"
           autofocus
         />
-        <v-textarea
-          v-model="note"
-          label="Note"
-          rows="2"
-          auto-grow
-          class="mt-2"
-          :disabled="readOnly()"
-        />
+        <v-textarea v-model="note" label="Note" rows="2" auto-grow class="mt-2" />
         <v-alert v-if="error" type="error" density="compact">{{ error }}</v-alert>
       </v-card-text>
       <v-card-actions>
-        <v-btn v-if="entry && !readOnly()" color="error" variant="text" @click="remove">
+        <v-btn v-if="entry" color="error" variant="text" :disabled="saving" @click="clear">
           Clear
         </v-btn>
         <v-spacer />
         <v-btn variant="text" @click="emit('close')">Cancel</v-btn>
-        <v-btn v-if="!readOnly()" color="primary" :loading="saving" @click="save">Save</v-btn>
+        <v-btn color="primary" :loading="saving" @click="save">Save</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>

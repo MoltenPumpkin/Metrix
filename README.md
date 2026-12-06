@@ -1,81 +1,157 @@
 # Metrix
 
-Track habits and personal data day by day, and see them as year heatmaps, streaks and monthly totals.
+A small app for tracking habits and other personal data day by day, and seeing them as a year heatmap with streaks and totals.
 
-- **Vue 3 + Vuetify** frontend (`src/`)
-- **FastAPI + SQLModel (SQLite)** backend (`server/`)
-- **Strava sync**: activities are imported, and metrics like "days ran" or "km run per day" are derived from them.
+It is a learning project, so it is kept deliberately small: one Python server, one SQLite file, and a Vue frontend with two pages.
 
-## Concepts
+## Features
 
-| Thing | What it is |
-|---|---|
-| **Metric** | Anything tracked per day. Its type is `boolean` (habit done/not done), `count`, `number` or `duration`. It can have an optional unit and a **daily goal**. |
-| **Entry** | One value for one metric on one day. |
-| **Source** | `manual`: you log entries yourself. `activity`: entries are computed from synced activities through a filter (activity types plus an aggregation: count, distance, moving time or elevation). |
-| **Done day** | `value >= goal`, or `value > 0` when there is no goal. Streaks and completion rates count done days. The current streak stays alive until today is over. |
+- Create **metrics** of two kinds:
+  - **Yes/no habits**, such as "Meditate" or "No sugar".
+  - **Numbers** with an optional unit and daily goal, such as "Water: 8 glasses" or "Run: 5 km".
+- Log a value for any day, with an optional note.
+- See a GitHub-style heatmap of the past year, your current and longest streak, completion rate, and totals.
 
-## Setup
+## Architecture overview
 
-### Backend
+```mermaid
+flowchart LR
+    subgraph Browser
+        UI["Vue 3 + Vuetify<br/>views/ and components/"]
+        Client["src/api.ts<br/>typed fetch client"]
+        UI --> Client
+    end
+
+    subgraph "Python server (server/app)"
+        Routes["routes.py<br/>FastAPI endpoints"]
+        Stats["stats.py<br/>streaks & totals<br/>(pure functions)"]
+        Models["models.py / schemas.py<br/>SQLModel tables & bodies"]
+        DB["db.py<br/>engine & sessions"]
+        Routes --> Stats
+        Routes --> Models
+        Routes --> DB
+    end
+
+    SQLite[("metrix.db<br/>SQLite file")]
+
+    Client -- "JSON over HTTP /api/..." --> Routes
+    DB --> SQLite
+```
+
+### How a request flows
+
+Here is what happens when you tick "done" for today on a habit:
+
+1. `MetricCard.vue` calls `api.setEntry(metricId, '2026-12-06', 1)` in `src/api.ts`.
+2. `api.ts` sends `PUT /api/metrics/1/entries/2026-12-06` with the body `{"value": 1, "note": ""}`. In development, Vite forwards `/api/*` to the Python server on port 8000.
+3. FastAPI matches the URL to `put_entry` in `server/app/routes.py`. It validates the body against the `EntryWrite` schema and gives the function a database session from `db.get_session`.
+4. `put_entry` creates or updates the `Entry` row and returns it as JSON.
+5. The card then reloads its entries and stats. `GET /stats` loads the metric's values and passes them to `stats.compute_stats`, which works out the streaks.
+
+### Data model
+
+There are only two tables:
+
+| Table | Columns | Notes |
+|---|---|---|
+| `metric` | `id`, `name`, `description`, `kind` (`boolean` or `number`), `unit`, `goal`, `color`, `icon`, `created_at` | Something you track. |
+| `entry` | `id`, `metric_id`, `day`, `value`, `note` | One value per metric per day (unique on `metric_id` + `day`). Yes/no habits store `1` for done. |
+
+**When does a day count as "done"?** When its value is at least the goal, or above zero if the metric has no goal. This rule lives in `is_done` in `server/app/stats.py`, with a copy in `src/api.ts` for the heatmap colours. The **current streak** counts back from today. If today isn't logged yet the streak isn't broken, because the day isn't over.
+
+### Design choices
+
+- **Stats are calculated on request**, not stored. It's simpler, and fast enough for a few years of daily data.
+- **Calculations are pure functions** (`stats.py`) with no database access, so they're easy to test.
+- **Days are `YYYY-MM-DD` strings in local time** everywhere. Going through UTC timestamps can shift an entry to the wrong day near midnight.
+- **No login.** The app assumes one user.
+- **Tables are created on startup** (`db.init_db`). If you change a model, delete `server/metrix.db`. A migration tool such as Alembic would be the next step.
+
+### Project layout
+
+```
+server/                 Python API
+  app/
+    main.py             creates the FastAPI app, mounts routes under /api
+    routes.py           all HTTP endpoints
+    models.py           database tables: Metric, Entry
+    schemas.py          request/response bodies: MetricUpdate, EntryWrite, MetricStats…
+    stats.py            streak and total calculations
+    db.py               database engine and per-request sessions
+  tests/                pytest: test_stats.py (pure functions), test_api.py (HTTP)
+  pyproject.toml        ruff, mypy and pytest settings
+  requirements*.txt     dependencies
+
+src/                    Vue frontend
+  main.ts               creates the Vue app
+  api.ts                typed API client and shared helpers (isDone, formatValue)
+  router/index.ts       routes: / and /metrics/:id
+  views/
+    DashboardView.vue   all metrics as cards
+    MetricView.vue      one metric: stats, heatmap, entries table
+  components/
+    MetricCard.vue      dashboard card
+    YearHeatmap.vue     the calendar heatmap (plain SVG)
+    MetricFormDialog.vue  create/edit a metric
+    EntryDialog.vue     log/edit one day
+  utils/dates.ts        local-date helpers
+```
+
+## Getting started
+
+You need **Python 3.12+** and **Node 22+**.
+
+### 1. Start the server
 
 ```bash
 cd server
-python -m venv .venv          # or: uv venv
+python -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
-cp .env.example .env          # add your Strava keys (optional)
-.venv/bin/uvicorn app.main:app --reload --port 8000
+.venv/bin/uvicorn app.main:app --reload
 ```
 
-API docs: http://localhost:8000/docs. Tests: `.venv/bin/python -m pytest`.
+The API runs at http://localhost:8000. Interactive docs, where you can try every endpoint, are at http://localhost:8000/docs.
 
-### Frontend
+On Windows, use `.venv\Scripts\` instead of `.venv/bin/`.
+
+### 2. Start the frontend
+
+In a second terminal, from the project root:
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open http://localhost:5173. Vite proxies `/api` to the backend on port 8000.
+Open http://localhost:5173.
 
-## Connect Strava
+## Checks
 
-1. Create an app at https://www.strava.com/settings/api and set **Authorization Callback Domain** to `localhost`.
-2. Put `STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET` in `server/.env`, then restart the server.
-3. In the app, open **Integrations** and click **Connect**. The first connection imports your whole history.
-4. Create a metric, choose **From activities**, then pick types (e.g. `Run`, `TrailRun`) and a daily value (e.g. *Did any activity* gives "days ran").
+The same checks run in CI (`.github/workflows/ci.yml`) on every pull request.
 
-**Sync now** fetches new activities (plus the last 2 days, to catch edits). Activity metrics recompute after every sync.
+### Python (from `server/`)
 
-## Garmin and other sources
+| Command | What it does |
+|---|---|
+| `.venv/bin/ruff format .` | Formats the code. |
+| `.venv/bin/ruff check .` | Lints the code, including docstrings (Google style). Add `--fix` to fix what it can. |
+| `.venv/bin/mypy app tests` | Type-checks in strict mode. |
+| `.venv/bin/pytest` | Runs the tests. |
 
-Garmin has no open public API. Activities from any source can be pushed to the import endpoint, for example from a script using the unofficial [`garminconnect`](https://github.com/cyberjunky/python-garminconnect) library or from a FIT/CSV export:
+### TypeScript (from the project root)
 
-```bash
-curl -X POST localhost:8000/api/activities/import/garmin \
-  -H 'Content-Type: application/json' \
-  -d '[{"external_id":"123","day":"2026-12-01","type":"Run","distance_m":5000,"moving_time_s":1500}]'
-```
+| Command | What it does |
+|---|---|
+| `npm run check` | Runs all of the checks below. |
+| `npm run type-check` | Type-checks `.ts` and `.vue` files with `vue-tsc`. |
+| `npm run lint` | Runs oxlint, then ESLint with type-aware strict rules. `npm run lint:fix` fixes what it can. |
+| `npm run format` | Formats with Prettier. `npm run format:check` only reports. |
 
-To add a full OAuth provider, implement `ActivityProvider` (`server/app/providers/base.py`) and register it in `server/app/providers/__init__.py`.
+The recommended VS Code extensions (`.vscode/extensions.json`) run these as you type.
 
-## Project layout
+## Ideas for later
 
-```
-server/app/
-  models.py            tables: Metric, Entry, Activity, Integration
-  stats.py             streak and summary calculations
-  activity_metrics.py  derives entries from activities
-  routers/             /api/metrics..., /api/integrations..., /api/activities...
-  providers/strava.py  OAuth, token refresh, activity sync
-src/
-  api.ts               typed API client
-  components/          YearHeatmap, MonthlyBars, MetricCard, MetricFormDialog, EntryDialog
-  views/               Dashboard, Metric detail, Integrations
-```
-
-## Next ideas
-
-- Auth and multiple users (everything is single-user right now)
-- Scheduled background sync, or Strava webhooks
-- Reminders, weekly or monthly goals, and metric correlations
+- Import runs from Strava or Garmin, and add metrics computed from them.
+- Weekly or monthly goals.
+- Reminders.
+- Logins, for more than one user.

@@ -1,13 +1,18 @@
+/**
+ * ESLint configuration for the Vue/TypeScript frontend.
+ *
+ * - `flat/recommended` Vue rules: likely bugs plus readability conventions.
+ * - `strictTypeChecked` TypeScript rules: these use type information, so they
+ *   catch things like unhandled promises and unsafe `any` values.
+ * - oxlint runs first (it's much faster); rules it already covers are turned
+ *   off here so they aren't reported twice.
+ * - Formatting is left to Prettier.
+ */
 import { globalIgnores } from 'eslint/config'
 import { defineConfigWithVueTs, vueTsConfigs } from '@vue/eslint-config-typescript'
 import pluginVue from 'eslint-plugin-vue'
 import pluginOxlint from 'eslint-plugin-oxlint'
 import skipFormatting from 'eslint-config-prettier/flat'
-
-// To allow more languages other than `ts` in `.vue` files, uncomment the following lines:
-// import { configureVueProject } from '@vue/eslint-config-typescript'
-// configureVueProject({ scriptLangs: ['ts', 'tsx'] })
-// More info at https://github.com/vuejs/eslint-config-typescript/#advanced-setup
 
 export default defineConfigWithVueTs(
   {
@@ -15,10 +20,18 @@ export default defineConfigWithVueTs(
     files: ['**/*.{vue,ts,mts,tsx}'],
   },
 
-  globalIgnores(['**/dist/**', '**/dist-ssr/**', '**/coverage/**']),
+  globalIgnores(['**/dist/**', '**/coverage/**', 'server/**']),
 
-  ...pluginVue.configs['flat/essential'],
-  vueTsConfigs.recommended,
+  ...pluginVue.configs['flat/recommended'],
+  vueTsConfigs.strictTypeChecked,
+
+  {
+    name: 'app/rules',
+    rules: {
+      // Number values in template strings are fine (e.g. `${count} days`).
+      '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
+    },
+  },
 
   ...pluginOxlint.buildFromOxlintConfigFile('.oxlintrc.json'),
 

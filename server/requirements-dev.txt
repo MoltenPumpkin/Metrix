@@ -1,2 +1,6 @@
+# Development tools: tests, linting, formatting and type checking.
 -r requirements.txt
+httpx2        # required by FastAPI's TestClient
 pytest>=8
+ruff>=0.8
+mypy>=1.13

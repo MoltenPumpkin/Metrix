@@ -1,68 +1,61 @@
 """Database tables.
 
-A *Metric* is anything tracked per day. Its daily values live in *Entry* rows
-(one per metric per day). A metric is either:
+Metrix stores two things:
 
-* ``manual``   - the user logs values themselves (habits, mood, water...).
-* ``activity`` - values are derived from synced *Activity* rows (Strava,
-  Garmin, ...) using the filter in ``activity_filter``.
+* :class:`Metric`: something you track every day, such as "Meditate" or
+  "Glasses of water".
+* :class:`Entry`: the value of one metric on one day. There is at most one
+  entry per metric per day.
 """
 
-from datetime import date, datetime, timezone
-from enum import Enum
-from typing import Any
+from datetime import UTC, date, datetime
+from enum import StrEnum
 
-from sqlalchemy import JSON, Column, UniqueConstraint
-from sqlmodel import Field, SQLModel
+from sqlmodel import Field, SQLModel, UniqueConstraint
 
 
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    """Return the current time as a timezone-aware UTC datetime."""
+    return datetime.now(UTC)
 
 
-class MetricKind(str, Enum):
-    boolean = "boolean"  # did it / didn't (value 1 or 0)
-    count = "count"  # e.g. glasses of water, pages read
-    number = "number"  # any measurement, e.g. weight, km run
-    duration = "duration"  # minutes
+class MetricKind(StrEnum):
+    """How a metric's daily value is entered and displayed."""
 
+    boolean = "boolean"
+    """A yes/no habit. A done day is stored as value ``1``."""
 
-class MetricSource(str, Enum):
-    manual = "manual"
-    activity = "activity"
-
-
-class Aggregation(str, Enum):
-    """How multiple activities on the same day combine into one value."""
-
-    count = "count"  # number of activities
-    sum_distance_km = "sum_distance_km"
-    sum_duration_min = "sum_duration_min"
-    sum_elevation_m = "sum_elevation_m"
+    number = "number"
+    """Any quantity, such as pages read or kilometres run. See ``Metric.unit``."""
 
 
 class MetricBase(SQLModel):
-    name: str
+    """Fields shared by the metric table and the request body that creates one."""
+
+    name: str = Field(min_length=1, max_length=100)
     description: str = ""
     kind: MetricKind = MetricKind.boolean
     unit: str = ""
-    # Daily target. A day counts as "done" when value >= goal (or > 0 if no goal).
+    """Label shown after values, e.g. ``"km"``. Only used by number metrics."""
     goal: float | None = None
+    """Daily target. A day is *done* when its value is at least the goal.
+    With no goal, any value above zero counts as done."""
     color: str = "#338ced"
+    """Hex colour used for the metric's charts."""
     icon: str = "mdi-check-circle"
-    source: MetricSource = MetricSource.manual
-    # For activity metrics, e.g. {"provider": "strava", "types": ["Run", "TrailRun"],
-    # "aggregation": "sum_distance_km"}
-    activity_filter: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON))
-    archived: bool = False
+    """Material Design Icons name, e.g. ``"mdi-run"``."""
 
 
 class Metric(MetricBase, table=True):
+    """A tracked metric (database table)."""
+
     id: int | None = Field(default=None, primary_key=True)
     created_at: datetime = Field(default_factory=utcnow)
 
 
 class Entry(SQLModel, table=True):
+    """The value of one metric on one day (database table)."""
+
     __table_args__ = (UniqueConstraint("metric_id", "day"),)
 
     id: int | None = Field(default=None, primary_key=True)
@@ -70,31 +63,3 @@ class Entry(SQLModel, table=True):
     day: date = Field(index=True)
     value: float = 1
     note: str = ""
-    updated_at: datetime = Field(default_factory=utcnow)
-
-
-class Activity(SQLModel, table=True):
-    """A workout imported from an external provider."""
-
-    __table_args__ = (UniqueConstraint("provider", "external_id"),)
-
-    id: int | None = Field(default=None, primary_key=True)
-    provider: str = Field(index=True)
-    external_id: str
-    day: date = Field(index=True)  # local date the activity started
-    type: str  # provider sport type, e.g. "Run"
-    name: str = ""
-    distance_m: float = 0
-    moving_time_s: float = 0
-    elevation_m: float = 0
-
-
-class Integration(SQLModel, table=True):
-    """OAuth credentials for a connected provider."""
-
-    provider: str = Field(primary_key=True)
-    access_token: str
-    refresh_token: str
-    expires_at: int  # unix seconds
-    athlete_name: str = ""
-    last_synced_at: datetime | None = None

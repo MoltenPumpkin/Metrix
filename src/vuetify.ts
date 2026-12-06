@@ -1,3 +1,7 @@
+/**
+ * Vuetify setup: styles, the Material Design Icons font and the theme.
+ * Components are imported automatically by `vite-plugin-vuetify`.
+ */
 import 'vuetify/styles'
 import '@mdi/font/css/materialdesignicons.css'
 import { createVuetify } from 'vuetify'
@@ -7,7 +11,6 @@ export default createVuetify({
     defaultTheme: 'dark',
     themes: {
       dark: { colors: { primary: '#338ced', background: '#121212', surface: '#1c1c1c' } },
-      light: { colors: { primary: '#257de0' } },
     },
   },
 })

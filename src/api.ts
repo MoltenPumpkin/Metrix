@@ -1,43 +1,53 @@
-export type MetricKind = 'boolean' | 'count' | 'number' | 'duration'
-export type MetricSource = 'manual' | 'activity'
-export type Aggregation = 'count' | 'sum_distance_km' | 'sum_duration_min' | 'sum_elevation_m'
+/**
+ * Typed client for the Metrix API (`server/app/routes.py`).
+ *
+ * Every function returns a promise and throws an `Error` whose message is the
+ * server's `detail` text when a request fails. In development, Vite forwards
+ * `/api` requests to the Python server (see `vite.config.ts`).
+ *
+ * @module
+ */
 
-export interface ActivityFilter {
-  provider?: string | null
-  types?: string[]
-  aggregation?: Aggregation
-}
+/** How a metric's value is entered: a yes/no habit or a number. */
+export type MetricKind = 'boolean' | 'number'
 
+/** The editable fields of a metric. Mirrors `MetricBase` in `server/app/models.py`. */
 export interface MetricInput {
   name: string
   description: string
   kind: MetricKind
+  /** Label shown after values, e.g. `"km"`. Only used by number metrics. */
   unit: string
+  /** Daily target. `null` means any value above zero counts as done. */
   goal: number | null
+  /** Hex colour used for the metric's charts. */
   color: string
+  /** Material Design Icons name, e.g. `"mdi-run"`. */
   icon: string
-  source: MetricSource
-  activity_filter: ActivityFilter | null
-  archived?: boolean
 }
 
+/** A metric as stored by the server. */
 export interface Metric extends MetricInput {
   id: number
+  /** ISO timestamp. */
   created_at: string
-  archived: boolean
 }
 
+/** The value of one metric on one day. */
 export interface Entry {
+  /** Local date as `YYYY-MM-DD`. */
   day: string
   value: number
   note: string
 }
 
+/** Streaks and totals for a metric. Mirrors `MetricStats` in `server/app/schemas.py`. */
 export interface MetricStats {
   current_streak: number
   longest_streak: number
   days_done: number
   days_in_range: number
+  /** Between 0 and 1. */
   completion_rate: number
   total: number
   average: number
@@ -45,73 +55,86 @@ export interface MetricStats {
   end: string
 }
 
-export interface IntegrationStatus {
-  provider: string
-  configured: boolean
-  connected: boolean
-  athlete_name: string
-  last_synced_at: string | null
-  activity_count: number
-}
-
+/**
+ * Send a JSON request to the API.
+ *
+ * @param method - HTTP method.
+ * @param path - Path after `/api`, e.g. `/metrics/1`.
+ * @param body - Optional value sent as the JSON body.
+ * @returns The parsed JSON response, or `undefined` for `204 No Content`.
+ * @throws Error with the server's error detail when the response isn't OK.
+ */
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
+  const response = await fetch(`/api${path}`, {
     method,
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
   })
-  if (!res.ok) {
-    let detail = res.statusText
-    try {
-      detail = (await res.json()).detail ?? detail
-    } catch {
-      /* not json */
-    }
+  if (!response.ok) {
+    const error = (await response.json().catch(() => ({}))) as { detail?: unknown }
+    const detail = error.detail ?? response.statusText
     throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail))
   }
-  return res.status === 204 ? (undefined as T) : res.json()
+  return (response.status === 204 ? undefined : await response.json()) as T
 }
 
-const range = (start?: string, end?: string) => {
-  const q = new URLSearchParams()
-  if (start) q.set('start', start)
-  if (end) q.set('end', end)
-  const s = q.toString()
-  return s ? `?${s}` : ''
+/** Build the `?start=…` query string for a date range. Both ends are optional. */
+function rangeQuery(start?: string, end?: string): string {
+  const params = new URLSearchParams()
+  if (start) params.set('start', start)
+  if (end) params.set('end', end)
+  const query = params.toString()
+  return query ? `?${query}` : ''
 }
 
+/** All API calls, grouped in one object: `api.listMetrics()`, `api.setEntry(...)`, … */
 export const api = {
+  /** List all metrics, oldest first. */
   listMetrics: () => request<Metric[]>('GET', '/metrics'),
+  /** Get one metric by id. */
   getMetric: (id: number) => request<Metric>('GET', `/metrics/${id}`),
-  createMetric: (m: MetricInput) => request<Metric>('POST', '/metrics', m),
-  updateMetric: (id: number, m: Partial<MetricInput>) =>
-    request<Metric>('PATCH', `/metrics/${id}`, m),
-  deleteMetric: (id: number) => request<void>('DELETE', `/metrics/${id}`),
+  /** Create a metric. */
+  createMetric: (input: MetricInput) => request<Metric>('POST', '/metrics', input),
+  /** Change some fields of a metric. */
+  updateMetric: (id: number, changes: Partial<MetricInput>) =>
+    request<Metric>('PATCH', `/metrics/${id}`, changes),
+  /** Delete a metric and all its entries. */
+  deleteMetric: (id: number) => request<undefined>('DELETE', `/metrics/${id}`),
 
-  entries: (id: number, start?: string, end?: string) =>
-    request<Entry[]>('GET', `/metrics/${id}/entries${range(start, end)}`),
+  /** List entries in a date range (defaults to the last 365 days). */
+  listEntries: (id: number, start?: string, end?: string) =>
+    request<Entry[]>('GET', `/metrics/${id}/entries${rangeQuery(start, end)}`),
+  /** Create or replace the entry for a day. */
   setEntry: (id: number, day: string, value: number, note = '') =>
     request<Entry>('PUT', `/metrics/${id}/entries/${day}`, { value, note }),
+  /** Remove the entry for a day. */
   deleteEntry: (id: number, day: string) =>
-    request<void>('DELETE', `/metrics/${id}/entries/${day}`),
-  stats: (id: number, start?: string, end?: string) =>
-    request<MetricStats>('GET', `/metrics/${id}/stats${range(start, end)}`),
+    request<undefined>('DELETE', `/metrics/${id}/entries/${day}`),
 
-  integrations: () => request<IntegrationStatus[]>('GET', '/integrations'),
-  authorizeUrl: (provider: string) =>
-    request<{ url: string }>('GET', `/integrations/${provider}/authorize`),
-  sync: (provider: string, full = false) =>
-    request<{ synced: number }>('POST', `/integrations/${provider}/sync?full=${full}`),
-  disconnect: (provider: string) => request<void>('DELETE', `/integrations/${provider}`),
-  activityTypes: () => request<string[]>('GET', '/activities/types'),
+  /** Streaks and totals for a date range (defaults to the last 365 days). */
+  getStats: (id: number, start?: string, end?: string) =>
+    request<MetricStats>('GET', `/metrics/${id}/stats${rangeQuery(start, end)}`),
 }
 
-/** A day counts as done when value >= goal (or > 0 when there is no goal). */
-export const isDone = (value: number, goal: number | null) =>
-  goal != null ? value >= goal : value > 0
+/**
+ * Whether a day's value counts as done. Matches `is_done` in `server/app/stats.py`.
+ *
+ * @param value - The day's value.
+ * @param goal - The metric's daily goal, or `null`.
+ * @returns `value >= goal` when there is a goal, otherwise `value > 0`.
+ */
+export function isDone(value: number, goal: number | null): boolean {
+  return goal === null ? value > 0 : value >= goal
+}
 
-export function formatValue(m: Pick<Metric, 'kind' | 'unit'>, v: number): string {
-  if (m.kind === 'boolean') return v > 0 ? 'Done' : 'Not done'
-  const n = Number.isInteger(v) ? String(v) : v.toFixed(1)
-  return m.unit ? `${n} ${m.unit}` : n
+/**
+ * Format a value for display, e.g. `"Done"` or `"8 glasses"`.
+ *
+ * @param metric - The metric the value belongs to (only `kind` and `unit` are used).
+ * @param value - The value to format.
+ */
+export function formatValue(metric: Pick<Metric, 'kind' | 'unit'>, value: number): string {
+  if (metric.kind === 'boolean') return value > 0 ? 'Done' : 'Not done'
+  const text = Number.isInteger(value) ? String(value) : value.toFixed(1)
+  return metric.unit ? `${text} ${metric.unit}` : text
 }

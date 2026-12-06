@@ -4,16 +4,17 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dev:api": "cd server && .venv/bin/uvicorn app.main:app --reload",
     "dev": "vite",
-    "dev:api": "cd server && .venv/bin/uvicorn app.main:app --reload --port 8000",
     "build": "run-p type-check \"build-only {@}\" --",
     "preview": "vite preview",
     "build-only": "vite build",
     "type-check": "vue-tsc --build",
-    "lint": "run-s \"lint:*\"",
-    "lint:oxlint": "oxlint . --fix",
-    "lint:eslint": "eslint . --fix --cache",
-    "format": "prettier --write --experimental-cli src/"
+    "lint": "oxlint --deny-warnings && eslint . --max-warnings 0",
+    "lint:fix": "oxlint --fix && eslint . --fix",
+    "format": "prettier --write src/",
+    "format:check": "prettier --check src/",
+    "check": "run-s type-check lint format:check"
   },
   "dependencies": {
     "@mdi/font": "^7.4.47",

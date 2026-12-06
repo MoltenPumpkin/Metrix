@@ -1,31 +1,36 @@
 <script setup lang="ts">
+/**
+ * Home page: a card for every metric, plus buttons to create metrics and log days.
+ */
 import { onMounted, ref } from 'vue'
 import { api, type Entry, type Metric, type MetricStats } from '@/api'
-import { addDays, toISO } from '@/utils/dates'
+import EntryDialog from '@/components/EntryDialog.vue'
 import MetricCard from '@/components/MetricCard.vue'
 import MetricFormDialog from '@/components/MetricFormDialog.vue'
-import EntryDialog from '@/components/EntryDialog.vue'
 
 const metrics = ref<Metric[]>([])
-const entries = ref<Record<number, Entry[]>>({})
-const stats = ref<Record<number, MetricStats>>({})
+/** Entries and stats are kept per metric id so one card can reload on its own. */
+const entriesById = ref<Record<number, Entry[]>>({})
+const statsById = ref<Record<number, MetricStats>>({})
+
 const loading = ref(true)
 const error = ref('')
 const creating = ref(false)
+/** The metric and day being logged in the entry dialog, if it's open. */
 const logging = ref<{ metric: Metric; day: string } | null>(null)
 
-const start = toISO(addDays(new Date(), -364))
-
-async function loadMetric(m: Metric) {
-  const [e, s] = await Promise.all([api.entries(m.id, start), api.stats(m.id)])
-  entries.value[m.id] = e
-  stats.value[m.id] = s
+/** Fetch the entries and stats shown on one metric's card. */
+async function loadMetricData(metric: Metric): Promise<void> {
+  const [entries, stats] = await Promise.all([api.listEntries(metric.id), api.getStats(metric.id)])
+  entriesById.value[metric.id] = entries
+  statsById.value[metric.id] = stats
 }
 
-async function load() {
+/** Fetch every metric and its card data. */
+async function loadAll(): Promise<void> {
   try {
     metrics.value = await api.listMetrics()
-    await Promise.all(metrics.value.map(loadMetric))
+    await Promise.all(metrics.value.map(loadMetricData))
     error.value = ''
   } catch (e) {
     error.value = `Could not reach the server: ${(e as Error).message}`
@@ -34,13 +39,26 @@ async function load() {
   }
 }
 
-function onCreated(m: Metric) {
+function onMetricCreated(metric: Metric): void {
   creating.value = false
-  metrics.value.push(m)
-  loadMetric(m)
+  metrics.value.push(metric)
+  void loadMetricData(metric)
 }
 
-onMounted(load)
+async function onEntrySaved(): Promise<void> {
+  if (!logging.value) return
+  await loadMetricData(logging.value.metric)
+  logging.value = null
+}
+
+/** The existing entry for the day being logged, if any. */
+function loggedEntry(): Entry | undefined {
+  const current = logging.value
+  if (!current) return undefined
+  return entriesById.value[current.metric.id]?.find((e) => e.day === current.day)
+}
+
+onMounted(loadAll)
 </script>
 
 <template>
@@ -55,37 +73,36 @@ onMounted(load)
     <v-progress-linear v-if="loading" indeterminate />
 
     <v-empty-state
-      v-else-if="!metrics.length && !error"
+      v-else-if="metrics.length === 0 && !error"
       icon="mdi-chart-box-plus-outline"
       title="No metrics yet"
-      text="Create a habit to log by hand, or connect Strava and track days you ran."
+      text="Create a habit or a number to track every day."
     >
       <template #actions>
         <v-btn color="primary" @click="creating = true">Create a metric</v-btn>
-        <v-btn :to="{ name: 'integrations' }" variant="tonal">Connect Strava</v-btn>
       </template>
     </v-empty-state>
 
     <v-row v-else>
-      <v-col v-for="m in metrics" :key="m.id" cols="12" md="6" xl="4">
+      <v-col v-for="metric in metrics" :key="metric.id" cols="12" md="6" xl="4">
         <MetricCard
-          :metric="m"
-          :entries="entries[m.id] ?? []"
-          :stats="stats[m.id] ?? null"
-          @changed="loadMetric(m)"
-          @log="logging = { metric: m, day: $event }"
+          :metric="metric"
+          :entries="entriesById[metric.id] ?? []"
+          :stats="statsById[metric.id] ?? null"
+          @changed="loadMetricData(metric)"
+          @log="logging = { metric, day: $event }"
         />
       </v-col>
     </v-row>
 
-    <MetricFormDialog :open="creating" @close="creating = false" @saved="onCreated" />
+    <MetricFormDialog :open="creating" @close="creating = false" @saved="onMetricCreated" />
     <EntryDialog
       v-if="logging"
       :metric="logging.metric"
       :day="logging.day"
-      :entry="(entries[logging.metric.id] ?? []).find((e) => e.day === logging!.day)"
+      :entry="loggedEntry()"
       @close="logging = null"
-      @saved="loadMetric(logging!.metric).then(() => (logging = null))"
+      @saved="onEntrySaved"
     />
   </v-container>
 </template>

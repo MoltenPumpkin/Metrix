@@ -4,7 +4,9 @@
   "env": {
     "browser": true
   },
+  "ignorePatterns": ["server/**"],
   "categories": {
-    "correctness": "error"
+    "correctness": "error",
+    "suspicious": "warn"
   }
 }

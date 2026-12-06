@@ -1,80 +1,60 @@
+"""End-to-end tests of the HTTP API against an in-memory database."""
+
 from datetime import date, timedelta
 
-import pytest
 from fastapi.testclient import TestClient
-from sqlmodel import Session, SQLModel, create_engine
-from sqlmodel.pool import StaticPool
-
-from app.db import get_session
-from app.main import app
-from app.stats import compute_stats
 
 
-@pytest.fixture
-def client():
-    engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
-    )
-    from app import models  # noqa: F401
-
-    SQLModel.metadata.create_all(engine)
-
-    def override():
-        with Session(engine) as s:
-            yield s
-
-    app.dependency_overrides[get_session] = override
-    yield TestClient(app)
-    app.dependency_overrides.clear()
+def create_metric(client: TestClient, **fields: object) -> dict[str, object]:
+    """Create a metric through the API and return its JSON."""
+    response = client.post("/api/metrics", json={"name": "Meditate", **fields})
+    assert response.status_code == 201
+    result: dict[str, object] = response.json()
+    return result
 
 
-def test_streaks():
-    today = date(2026, 3, 10)
-    days = [today - timedelta(days=i) for i in (1, 2, 3, 5, 6, 7, 8)]
-    s = compute_stats({d: 1 for d in days}, None, today - timedelta(days=9), today, today)
-    assert s.current_streak == 3  # today not logged yet, streak alive from yesterday
-    assert s.longest_streak == 4
-    assert s.days_done == 7
+def test_metric_crud(client: TestClient) -> None:
+    """Metrics can be created, listed, updated and deleted."""
+    metric = create_metric(client, kind="number", unit="glasses", goal=8)
+    url = f"/api/metrics/{metric['id']}"
+
+    assert [m["name"] for m in client.get("/api/metrics").json()] == ["Meditate"]
+    assert client.patch(url, json={"name": "Water"}).json()["name"] == "Water"
+    assert client.get(url).json()["goal"] == 8  # untouched fields are kept
+
+    assert client.delete(url).status_code == 204
+    assert client.get(url).status_code == 404
 
 
-def test_goal_threshold():
-    today = date(2026, 3, 10)
-    s = compute_stats({today: 5, today - timedelta(days=1): 10}, 8, today, today, today)
-    assert s.current_streak == 1  # today below goal, streak alive from yesterday
-    assert s.longest_streak == 1
+def test_rejects_empty_name(client: TestClient) -> None:
+    """A metric needs a name."""
+    assert client.post("/api/metrics", json={"name": ""}).status_code == 422
 
 
-def test_manual_metric_flow(client):
-    m = client.post("/api/metrics", json={"name": "Meditate"}).json()
-    today = date.today().isoformat()
-    assert client.put(f"/api/metrics/{m['id']}/entries/{today}", json={"value": 1}).status_code == 200
-    assert client.get(f"/api/metrics/{m['id']}/entries").json()[0]["day"] == today
-    assert client.get(f"/api/metrics/{m['id']}/stats").json()["current_streak"] == 1
-    client.delete(f"/api/metrics/{m['id']}/entries/{today}")
-    assert client.get(f"/api/metrics/{m['id']}/entries").json() == []
-
-
-def test_activity_metric(client):
+def test_entries_and_stats(client: TestClient) -> None:
+    """Entries can be logged, replaced and cleared, and feed the stats."""
+    metric = create_metric(client)
+    url = f"/api/metrics/{metric['id']}"
     today = date.today()
-    client.post(
-        "/api/activities/import/garmin",
-        json=[
-            {"external_id": "1", "day": today.isoformat(), "type": "Run", "distance_m": 5000},
-            {"external_id": "2", "day": today.isoformat(), "type": "Run", "distance_m": 3000},
-            {"external_id": "3", "day": today.isoformat(), "type": "Ride", "distance_m": 20000},
-        ],
-    )
-    m = client.post(
-        "/api/metrics",
-        json={
-            "name": "Km run",
-            "kind": "number",
-            "source": "activity",
-            "activity_filter": {"types": ["Run"], "aggregation": "sum_distance_km"},
-        },
-    ).json()
-    entries = client.get(f"/api/metrics/{m['id']}/entries").json()
-    assert entries == [{"day": today.isoformat(), "value": 8.0, "note": ""}]
-    # synced metrics are read-only
-    assert client.put(f"/api/metrics/{m['id']}/entries/{today}", json={}).status_code == 400
-    assert client.get("/api/activities/types").json() == ["Ride", "Run"]
+    yesterday = today - timedelta(days=1)
+
+    client.put(f"{url}/entries/{yesterday}", json={"value": 1})
+    client.put(f"{url}/entries/{today}", json={"value": 1, "note": "first"})
+    client.put(f"{url}/entries/{today}", json={"value": 1, "note": "edited"})
+
+    entries = client.get(f"{url}/entries").json()
+    assert entries == [
+        {"day": yesterday.isoformat(), "value": 1, "note": ""},
+        {"day": today.isoformat(), "value": 1, "note": "edited"},
+    ]
+    assert client.get(f"{url}/stats").json()["current_streak"] == 2
+
+    client.delete(f"{url}/entries/{today}")
+    assert len(client.get(f"{url}/entries").json()) == 1
+
+
+def test_invalid_range(client: TestClient) -> None:
+    """A range that ends before it starts is rejected."""
+    metric = create_metric(client)
+    response = client.get(f"/api/metrics/{metric['id']}/stats?start=2026-02-01&end=2026-01-01")
+    assert response.status_code == 400

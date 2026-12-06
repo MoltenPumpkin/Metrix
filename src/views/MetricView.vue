@@ -1,44 +1,40 @@
 <script setup lang="ts">
+/**
+ * Detail page for one metric: summary numbers, a full-year heatmap and a
+ * table of entries. Clicking a day or a row opens the entry dialog.
+ */
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, formatValue, type Entry, type Metric, type MetricStats } from '@/api'
-import { addDays, formatDay, toISO, today } from '@/utils/dates'
-import YearHeatmap from '@/components/YearHeatmap.vue'
-import MonthlyBars from '@/components/MonthlyBars.vue'
-import MetricFormDialog from '@/components/MetricFormDialog.vue'
 import EntryDialog from '@/components/EntryDialog.vue'
+import MetricFormDialog from '@/components/MetricFormDialog.vue'
+import YearHeatmap from '@/components/YearHeatmap.vue'
+import { formatDay, today } from '@/utils/dates'
 
-const props = defineProps<{ id: number }>()
+const props = defineProps<{
+  /** The metric's id, from the `/metrics/:id` route. */
+  id: number
+}>()
+
 const router = useRouter()
 
 const metric = ref<Metric | null>(null)
 const entries = ref<Entry[]>([])
 const stats = ref<MetricStats | null>(null)
 const error = ref('')
+
 const editing = ref(false)
-const confirmDelete = ref(false)
+const confirmingDelete = ref(false)
+/** The day open in the entry dialog, or `null` when it's closed. */
 const selectedDay = ref<string | null>(null)
 
-// "past" = rolling last 12 months; otherwise a calendar year.
-const thisYear = new Date().getFullYear()
-const period = ref<'past' | number>('past')
-const periods = [
-  { title: 'Past 12 months', value: 'past' },
-  ...[0, 1, 2, 3, 4].map((i) => ({ title: String(thisYear - i), value: thisYear - i })),
-]
-const range = computed(() => {
-  if (period.value === 'past') return { start: toISO(addDays(new Date(), -364)), end: today() }
-  return { start: `${period.value}-01-01`, end: `${period.value}-12-31` }
-})
-const weeks = computed(() => (period.value === 'past' ? 53 : 54))
-
-async function load() {
+/** Fetch the metric, its entries and its stats (last 365 days). */
+async function load(): Promise<void> {
   try {
-    const { start, end } = range.value
     const [m, e, s] = await Promise.all([
       api.getMetric(props.id),
-      api.entries(props.id, start, end),
-      api.stats(props.id, start, end),
+      api.listEntries(props.id),
+      api.getStats(props.id),
     ])
     metric.value = m
     entries.value = e
@@ -47,111 +43,86 @@ async function load() {
     error.value = (e as Error).message
   }
 }
-watch([() => props.id, range], load, { immediate: true })
+watch(() => props.id, load, { immediate: true })
 
-const recent = computed(() => [...entries.value].reverse())
-const headers = [
+/** Newest entries first, for the table. */
+const entriesNewestFirst = computed(() => entries.value.toReversed())
+
+const tableHeaders = [
   { title: 'Day', key: 'day' },
   { title: 'Value', key: 'value' },
   { title: 'Note', key: 'note', sortable: false },
 ]
 
-function afterEdit() {
-  editing.value = false
-  load()
-}
-
-function afterEntry() {
-  selectedDay.value = null
-  load()
-}
-
-async function remove() {
-  await api.deleteMetric(props.id)
-  router.push({ name: 'dashboard' })
-}
-
-async function toggleArchive() {
-  if (!metric.value) return
-  metric.value = await api.updateMetric(props.id, { archived: !metric.value.archived })
-}
-
+/** Description, goal and unit joined into one line under the title. */
 const subtitle = computed(() => {
   const m = metric.value
   if (!m) return ''
   const parts = [m.description]
-  if (m.goal != null) parts.push(`Goal ${formatValue(m, m.goal)} / day`)
-  if (m.source === 'activity')
-    parts.push(`Synced from ${m.activity_filter?.types?.join(', ') || 'all activities'}`)
+  if (m.goal !== null) parts.push(`Goal ${formatValue(m, m.goal)} / day`)
   return parts.filter(Boolean).join(' · ')
 })
 
+/** The numbers shown in the row of tiles. Totals only make sense for numbers. */
 const tiles = computed(() => {
   const s = stats.value
   const m = metric.value
   if (!s || !m) return []
-  const out = [
+  const result = [
     { label: 'Current streak', value: `${s.current_streak} d` },
     { label: 'Longest streak', value: `${s.longest_streak} d` },
     { label: 'Days done', value: `${s.days_done} / ${s.days_in_range}` },
     { label: 'Completion', value: `${Math.round(s.completion_rate * 100)}%` },
   ]
-  if (m.kind !== 'boolean') {
-    out.push({ label: 'Total', value: formatValue(m, Math.round(s.total * 10) / 10) })
-    out.push({ label: 'Avg / logged day', value: formatValue(m, Math.round(s.average * 10) / 10) })
+  if (m.kind === 'number') {
+    result.push({ label: 'Total', value: formatValue(m, Math.round(s.total * 10) / 10) })
+    result.push({ label: 'Average', value: formatValue(m, Math.round(s.average * 10) / 10) })
   }
-  return out
+  return result
 })
+
+function onEdited(): void {
+  editing.value = false
+  void load()
+}
+
+function onEntrySaved(): void {
+  selectedDay.value = null
+  void load()
+}
+
+async function deleteMetric(): Promise<void> {
+  await api.deleteMetric(props.id)
+  await router.push({ name: 'dashboard' })
+}
 </script>
 
 <template>
   <v-container v-if="metric">
-    <div class="d-flex align-center ga-3 mb-4 flex-wrap">
+    <div class="d-flex align-center ga-3 mb-4">
       <v-btn icon="mdi-arrow-left" variant="text" :to="{ name: 'dashboard' }" aria-label="Back" />
       <v-avatar :color="metric.color" variant="tonal" rounded="lg">
         <v-icon :icon="metric.icon" />
       </v-avatar>
       <div>
         <h1 class="text-h5">{{ metric.name }}</h1>
-        <div class="text-medium-emphasis text-body-2">
-          {{ subtitle }}
-        </div>
+        <div class="text-medium-emphasis text-body-2">{{ subtitle }}</div>
       </div>
       <v-spacer />
-      <v-select
-        v-model="period"
-        :items="periods"
-        density="compact"
-        hide-details
-        variant="outlined"
-        style="max-width: 190px"
+      <v-btn icon="mdi-pencil" variant="text" aria-label="Edit" @click="editing = true" />
+      <v-btn
+        icon="mdi-delete"
+        variant="text"
+        aria-label="Delete"
+        @click="confirmingDelete = true"
       />
-      <v-menu>
-        <template #activator="{ props: p }">
-          <v-btn v-bind="p" icon="mdi-dots-vertical" variant="text" aria-label="More" />
-        </template>
-        <v-list>
-          <v-list-item prepend-icon="mdi-pencil" title="Edit" @click="editing = true" />
-          <v-list-item
-            :prepend-icon="metric.archived ? 'mdi-archive-arrow-up' : 'mdi-archive'"
-            :title="metric.archived ? 'Unarchive' : 'Archive'"
-            @click="toggleArchive"
-          />
-          <v-list-item
-            prepend-icon="mdi-delete"
-            title="Delete"
-            base-color="error"
-            @click="confirmDelete = true"
-          />
-        </v-list>
-      </v-menu>
     </div>
 
     <v-row dense class="mb-2">
-      <v-col v-for="t in tiles" :key="t.label" cols="6" sm="4" md="2">
+      <v-col v-for="tile in tiles" :key="tile.label" cols="6" sm="4" md="2">
         <v-card variant="tonal" class="pa-3">
-          <div class="text-h6">{{ t.value }}</div>
-          <div class="text-caption text-medium-emphasis">{{ t.label }}</div>
+          <div class="text-h6">{{ tile.value }}</div>
+          <div class="text-caption text-medium-emphasis">{{ tile.label }}</div>
         </v-card>
       </v-col>
     </v-row>
@@ -160,56 +131,47 @@ const tiles = computed(() => {
       <YearHeatmap
         :metric="metric"
         :entries="entries"
-        :end="range.end"
-        :weeks="weeks"
+        :end="today()"
         @select="selectedDay = $event"
       />
       <div class="text-caption text-medium-emphasis mt-1">Click a day to log or edit it.</div>
     </v-card>
 
-    <v-card class="pa-4 mb-4">
-      <MonthlyBars :metric="metric" :entries="entries" :start="range.start" :end="range.end" />
-    </v-card>
-
     <v-card title="Entries">
       <v-data-table
-        :headers="headers"
-        :items="recent"
+        :headers="tableHeaders"
+        :items="entriesNewestFirst"
         density="compact"
         :items-per-page="10"
-        @click:row="(_: unknown, { item }: { item: Entry }) => (selectedDay = item.day)"
+        @click:row="(_: unknown, row: { item: Entry }) => (selectedDay = row.item.day)"
       >
         <template #[`item.day`]="{ item }">{{ formatDay(item.day) }}</template>
         <template #[`item.value`]="{ item }">{{ formatValue(metric, item.value) }}</template>
       </v-data-table>
     </v-card>
 
-    <MetricFormDialog
-      :open="editing"
-      :metric="metric"
-      @close="editing = false"
-      @saved="afterEdit"
-    />
+    <MetricFormDialog :open="editing" :metric="metric" @close="editing = false" @saved="onEdited" />
     <EntryDialog
       :metric="metric"
       :day="selectedDay"
       :entry="entries.find((e) => e.day === selectedDay)"
       @close="selectedDay = null"
-      @saved="afterEntry"
+      @saved="onEntrySaved"
     />
-    <v-dialog v-model="confirmDelete" max-width="400">
+    <v-dialog v-model="confirmingDelete" max-width="400">
       <v-card
         title="Delete metric?"
         :text="`This permanently deletes ${metric.name} and all its entries.`"
       >
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" @click="confirmDelete = false">Cancel</v-btn>
-          <v-btn color="error" @click="remove">Delete</v-btn>
+          <v-btn variant="text" @click="confirmingDelete = false">Cancel</v-btn>
+          <v-btn color="error" @click="deleteMetric">Delete</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
   </v-container>
+
   <v-container v-else-if="error">
     <v-alert type="error">{{ error }}</v-alert>
   </v-container>

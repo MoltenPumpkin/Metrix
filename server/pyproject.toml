@@ -1,0 +1,42 @@
+# Tool configuration for the Python server.
+# Dependencies live in requirements*.txt to keep installation simple.
+
+[project]
+name = "metrix-server"
+version = "0.1.0"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+  "E", "W",  # pycodestyle
+  "F",       # pyflakes
+  "I",       # import sorting
+  "B",       # bugbear: likely bugs
+  "UP",      # pyupgrade: modern syntax
+  "SIM",     # simplifications
+  "N",       # naming conventions
+  "D",       # docstrings (pydocstyle)
+]
+ignore = [
+  "D105",  # magic methods don't need docstrings
+  "D107",  # __init__ is documented on the class
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# FastAPI's dependency injection uses calls in default arguments.
+"app/routes.py" = ["B008"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
