@@ -1,0 +1,9 @@
+// Type-checks the reference solutions (used by CI): npx vue-tsc --noEmit -p learning/tsconfig.solutions.json
+{
+  "extends": "./tsconfig.json",
+  "include": ["frontend/*/solution/**/*.ts", "frontend/*/solution/**/*.vue", "env.d.ts"],
+  "compilerOptions": {
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
+  }
+}

@@ -1,0 +1,11 @@
+// Editor support (type errors, autocomplete) for the frontend assignments.
+// Check from the repo root with: npx vue-tsc --noEmit -p learning
+{
+  "extends": "@vue/tsconfig/tsconfig.dom.json",
+  "include": ["frontend/**/*.ts", "frontend/**/*.vue", "env.d.ts"],
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "noUncheckedIndexedAccess": true,
+    "noEmit": true
+  }
+}

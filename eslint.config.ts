@@ -20,7 +20,8 @@ export default defineConfigWithVueTs(
     files: ['**/*.{vue,ts,mts,tsx}'],
   },
 
-  globalIgnores(['**/dist/**', '**/coverage/**', 'server/**']),
+  // learning/ holds unfinished exercises; its solutions are checked by `learning/check.sh --all`.
+  globalIgnores(['**/dist/**', '**/coverage/**', 'server/**', 'learning/**']),
 
   ...pluginVue.configs['flat/recommended'],
   vueTsConfigs.strictTypeChecked,
