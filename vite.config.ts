@@ -12,6 +12,12 @@ export default defineConfig({
     vueDevTools(),
     vuetify({ autoImport: true }),
   ],
+  server: {
+    // Forward API calls to the Python server during development.
+    proxy: {
+      '/api': 'http://localhost:8000',
+    },
+  },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
