@@ -4,6 +4,8 @@ A small app for tracking habits and other personal data day by day, and seeing t
 
 It is a learning project, so it is kept deliberately small: one Python server, one SQLite file, and a Vue frontend with two pages.
 
+**New to Vue or FastAPI?** [`learning/`](learning/) is a course of 14 small, self-checking assignments that rebuild this app step by step.
+
 ## Features
 
 - Create **metrics** of two kinds:
@@ -81,6 +83,8 @@ server/                 Python API
   tests/                pytest: test_stats.py (pure functions), test_api.py (HTTP)
   pyproject.toml        ruff, mypy and pytest settings
   requirements*.txt     dependencies
+
+learning/               step-by-step assignments that rebuild this app (see learning/README.md)
 
 src/                    Vue frontend
   main.ts               creates the Vue app

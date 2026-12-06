@@ -38,3 +38,24 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run build-only
+
+  learning:
+    name: Learning assignments (reference solutions)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: server/requirements*.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: pip install -r server/requirements-dev.txt
+      - run: npm ci
+      - name: Type-check the frontend solutions
+        run: npx vue-tsc --noEmit -p learning/tsconfig.solutions.json
+      - name: Run every assignment's tests against its solution
+        run: learning/check.sh --all
