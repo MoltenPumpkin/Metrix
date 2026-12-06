@@ -14,8 +14,6 @@ function changeCount(){
     <v-main>
       <v-container>
         {{ count }}
-        <v-btn color="primary" prepend-icon="mdi-check" @click="changeCount">It works</v-btn>
-        <span v-for="i in count">TEST<br></span>
       </v-container>
     </v-main>
   </v-app>
