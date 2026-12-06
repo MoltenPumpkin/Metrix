@@ -1,22 +1,25 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-
-const count = ref(0);
-
-function changeCount(){
-  count.value += 1;
-}
+/**
+ * Root component: the app bar and the area where the current page renders.
+ */
 </script>
 
 <template>
   <v-app>
-    <v-app-bar title="Metrix" />
+    <v-app-bar flat border="b">
+      <v-app-bar-title>
+        <router-link :to="{ name: 'dashboard' }" class="title-link">Metrix</router-link>
+      </v-app-bar-title>
+    </v-app-bar>
     <v-main>
-      <v-container>
-        {{ count }}
-      </v-container>
+      <router-view />
     </v-main>
   </v-app>
 </template>
 
-<style scoped></style>
+<style scoped>
+.title-link {
+  color: inherit;
+  text-decoration: none;
+}
+</style>
